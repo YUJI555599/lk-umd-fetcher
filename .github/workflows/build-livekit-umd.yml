@@ -1,10 +1,10 @@
-name: Build LiveKit UMD
+name: Build LiveKit UMD (CDN only)
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "LiveKit client version (e.g. 2, 2.15.7, latest)"
+        description: "LiveKit client version (e.g. 2, 2.15.7)"
         required: false
         default: "2"
 
@@ -13,18 +13,38 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          registry-url: "https://registry.npmjs.org"
-      - run: npm init -y
-      - name: Install LiveKit Web SDK
-        run: npm install @livekit/client@${{ github.event.inputs.version }}
-      - name: Collect UMD files
+
+      - name: Download UMD from CDNs (jsDelivr → unpkg)
         run: |
+          set -euo pipefail
+          VER="${{ github.event.inputs.version }}"
           mkdir -p umd
-          cp node_modules/@livekit/client/dist/livekit-client.umd*.js umd/
+          tried=0
+
+          try_get () {
+            url="$1"
+            name="$2"
+            echo "TRY $url"
+            if curl -fsSL "$url" -o "umd/$name"; then
+              if [ $(wc -c < "umd/$name") -ge 1024 ]; then
+                echo "OK  $url"
+                return 0
+              fi
+            fi
+            rm -f "umd/$name" || true
+            return 1
+          }
+
+          # 1) jsDelivr
+          try_get "https://cdn.jsdelivr.net/npm/%40livekit/client@${VER}/dist/livekit-client.umd.min.js" "livekit-client.umd.min.js" \
+          || try_get "https://cdn.jsdelivr.net/npm/%40livekit/client@${VER}/dist/livekit-client.umd.js" "livekit-client.umd.js" \
+          # 2) unpkg
+          || try_get "https://unpkg.com/%40livekit/client@${VER}/dist/livekit-client.umd.min.js" "livekit-client.umd.min.js" \
+          || try_get "https://unpkg.com/%40livekit/client@${VER}/dist/livekit-client.umd.js" "livekit-client.umd.js"
+
           ls -lh umd
+          test -e umd/livekit-client.umd.min.js -o -e umd/livekit-client.umd.js
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
