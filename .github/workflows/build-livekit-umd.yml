@@ -1,4 +1,4 @@
-name: Build LiveKit UMD (CDN only)
+name: Build LiveKit UMD (esm.sh)
 
 on:
   workflow_dispatch:
@@ -14,41 +14,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download UMD from CDNs (jsDelivr → unpkg)
+      # npm / jsDelivr / unpkg を使わず、esm.sh に UMD を作らせて取得する
+      - name: Fetch UMD from esm.sh
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           VER="${{ github.event.inputs.version }}"
           mkdir -p umd
-          tried=0
-
-          try_get () {
-            url="$1"
-            name="$2"
-            echo "TRY $url"
-            if curl -fsSL "$url" -o "umd/$name"; then
-              if [ $(wc -c < "umd/$name") -ge 1024 ]; then
-                echo "OK  $url"
-                return 0
-              fi
-            fi
-            rm -f "umd/$name" || true
-            return 1
-          }
-
-          # 1) jsDelivr
-          try_get "https://cdn.jsdelivr.net/npm/%40livekit/client@${VER}/dist/livekit-client.umd.min.js" "livekit-client.umd.min.js" \
-          || try_get "https://cdn.jsdelivr.net/npm/%40livekit/client@${VER}/dist/livekit-client.umd.js" "livekit-client.umd.js" \
-          # 2) unpkg
-          || try_get "https://unpkg.com/%40livekit/client@${VER}/dist/livekit-client.umd.min.js" "livekit-client.umd.min.js" \
-          || try_get "https://unpkg.com/%40livekit/client@${VER}/dist/livekit-client.umd.js" "livekit-client.umd.js"
-
+          curl -fsSL "https://esm.sh/@livekit/client@${VER}?bundle&format=umd&target=es2018&name=LiveKit" \
+            -o umd/livekit-client.umd.js
+          # 1KB未満ならエラーページと判断して失敗させる
+          test $(wc -c < umd/livekit-client.umd.js) -ge 1024
           ls -lh umd
-          test -e umd/livekit-client.umd.min.js -o -e umd/livekit-client.umd.js
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: livekit-umd-${{ github.event.inputs.version }}
-          path: umd/*
+          path: umd/livekit-client.umd.js
           if-no-files-found: error
           compression-level: 9
