@@ -1,12 +1,12 @@
-name: Build LiveKit UMD (npmmirror)
+name: Build LiveKit UMD (correct pkg)
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "LiveKit client version (e.g. 2, 2.15.7)"
+        description: "livekit-client version (e.g. 2, 2.15.7, latest)"
         required: false
-        default: "2.15.7"
+        default: "2"
 
 jobs:
   build:
@@ -14,41 +14,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download tarball from mirrors (npmmirror → cdn.npmmirror → tencent)
+      - name: Download UMD from CDNs (jsDelivr → unpkg)
         run: |
           set -euo pipefail
           VER="${{ github.event.inputs.version }}"
-          mkdir -p work umd
+          mkdir -p umd
 
-          urls=(
-            "https://registry.npmmirror.com/@livekit/client/-/client-${VER}.tgz"
-            "https://cdn.npmmirror.com/packages/@livekit/client/-/client-${VER}.tgz"
-            "https://mirrors.cloud.tencent.com/npm/@livekit/client/-/client-${VER}.tgz"
-          )
+          get () { curl -fsSL "$1" -o "umd/$2"; [ $(wc -c < "umd/$2") -ge 1024 ]; }
 
-          got=""
-          for u in "${urls[@]}"; do
-            echo "TRY $u"
-            if curl -fsSL "$u" -o work/lk.tgz; then
-              sz=$(wc -c < work/lk.tgz || echo 0)
-              if [ "$sz" -ge 1024 ]; then
-                echo "OK  $u"
-                got="work/lk.tgz"
-                break
-              fi
-            fi
-          done
-          test -n "$got"  # どれも取れないなら失敗させる
+          get "https://cdn.jsdelivr.net/npm/livekit-client@${VER}/dist/livekit-client.umd.min.js" livekit-client.umd.min.js \
+          || get "https://cdn.jsdelivr.net/npm/livekit-client@${VER}/dist/livekit-client.umd.js" livekit-client.umd.js \
+          || get "https://unpkg.com/livekit-client@${VER}/dist/livekit-client.umd.min.js" livekit-client.umd.min.js \
+          || get "https://unpkg.com/livekit-client@${VER}/dist/livekit-client.umd.js" livekit-client.umd.js
 
-          tar -xzf "$got" -C work
-          # UMD を拾う
-          cp work/package/dist/livekit-client.umd*.js umd/ || (echo "UMD not found in dist/" && exit 1)
           ls -lh umd
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: livekit-umd-${{ github.event.inputs.version }}
           path: umd/*
           if-no-files-found: error
-          compression-level: 9
