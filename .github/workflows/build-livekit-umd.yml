@@ -1,4 +1,4 @@
-name: Build LiveKit UMD (esm.sh)
+name: Build LiveKit UMD (npmmirror)
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
       version:
         description: "LiveKit client version (e.g. 2, 2.15.7)"
         required: false
-        default: "2"
+        default: "2.15.7"
 
 jobs:
   build:
@@ -14,22 +14,41 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # npm / jsDelivr / unpkg を使わず、esm.sh に UMD を作らせて取得する
-      - name: Fetch UMD from esm.sh
+      - name: Download tarball from mirrors (npmmirror → cdn.npmmirror → tencent)
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           VER="${{ github.event.inputs.version }}"
-          mkdir -p umd
-          curl -fsSL "https://esm.sh/@livekit/client@${VER}?bundle&format=umd&target=es2018&name=LiveKit" \
-            -o umd/livekit-client.umd.js
-          # 1KB未満ならエラーページと判断して失敗させる
-          test $(wc -c < umd/livekit-client.umd.js) -ge 1024
+          mkdir -p work umd
+
+          urls=(
+            "https://registry.npmmirror.com/@livekit/client/-/client-${VER}.tgz"
+            "https://cdn.npmmirror.com/packages/@livekit/client/-/client-${VER}.tgz"
+            "https://mirrors.cloud.tencent.com/npm/@livekit/client/-/client-${VER}.tgz"
+          )
+
+          got=""
+          for u in "${urls[@]}"; do
+            echo "TRY $u"
+            if curl -fsSL "$u" -o work/lk.tgz; then
+              sz=$(wc -c < work/lk.tgz || echo 0)
+              if [ "$sz" -ge 1024 ]; then
+                echo "OK  $u"
+                got="work/lk.tgz"
+                break
+              fi
+            fi
+          done
+          test -n "$got"  # どれも取れないなら失敗させる
+
+          tar -xzf "$got" -C work
+          # UMD を拾う
+          cp work/package/dist/livekit-client.umd*.js umd/ || (echo "UMD not found in dist/" && exit 1)
           ls -lh umd
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: livekit-umd-${{ github.event.inputs.version }}
-          path: umd/livekit-client.umd.js
+          path: umd/*
           if-no-files-found: error
           compression-level: 9
